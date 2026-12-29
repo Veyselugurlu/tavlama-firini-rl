@@ -4,3 +4,5 @@ matplotlib>=3.8
 pandas>=2.1
 pyyaml>=6.0
 pytest>=8.0
+torch>=2.2  # final: TD3 (CPU sürümü yeterli)
+stable-baselines3>=2.3

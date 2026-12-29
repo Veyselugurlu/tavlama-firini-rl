@@ -1,7 +1,10 @@
 """Soğuk parti varış takvimi üretimi ve sabit test senaryoları.
 
-Bir senaryo, varış zamanına göre sıralı parti listesidir:
+Vize biçimi: varış zamanına göre sıralı parti listesi
     [{"t_arrival": s, "mass": kg, "speed": m/dk}, ...]
+Final biçimi (cfg["schedule"]["enabled"]): vardiya planı
+    {"batches": [...], "windows": [[başlangıç_s, bitiş_s], ...], "T_init": °C | None}
+"windows" üretim aralıklarıdır; dışında (mola, iş yok, soğuk başlangıç) parti gelmez.
 """
 
 from __future__ import annotations
@@ -12,21 +15,60 @@ from pathlib import Path
 import numpy as np
 
 
-def generate_schedule(rng: np.random.Generator, cfg: dict) -> list[dict]:
-    """Poisson varışlı rastgele parti takvimi (bölüm süresi boyunca)."""
-    b = cfg["batch"]
-    duration = cfg["episode_steps"] * cfg["dt"]
-    t = rng.uniform(*b["first_arrival_min"]) * 60.0
-    schedule = []
-    while t < duration:
-        schedule.append({
+def _poisson_batches(rng: np.random.Generator, b: dict, start: float, end: float) -> list[dict]:
+    t = start + rng.uniform(*b["first_arrival_min"]) * 60.0
+    out = []
+    while t < end:
+        out.append({
             "t_arrival": float(t),
             "mass": float(rng.uniform(*b["mass_range"])),
             "speed": float(rng.uniform(*b["speed_range"])),
         })
         gap_min = max(b["min_interval_min"], rng.exponential(b["mean_interval_min"]))
         t += gap_min * 60.0
-    return schedule
+    return out
+
+
+def generate_schedule(rng: np.random.Generator, cfg: dict):
+    """Poisson varışlı rastgele parti takvimi (bölüm süresi boyunca)."""
+    if cfg.get("schedule", {}).get("enabled"):
+        return generate_shift(rng, cfg)
+    return _poisson_batches(rng, cfg["batch"], 0.0, cfg["episode_steps"] * cfg["dt"])
+
+
+def generate_shift(rng: np.random.Generator, cfg: dict) -> dict:
+    """Bir vardiya: (bazen) soğuk başlangıç, ortada yemek molası, (bazen) bir "iş yok" boşluğu."""
+    s, b = cfg["schedule"], cfg["batch"]
+    duration = cfg["episode_steps"] * cfg["dt"]
+    cold = rng.random() < s["cold_start_prob"]
+    T_init = float(rng.uniform(*s["cold_T"])) if cold else None
+    prod_start = s["cold_prod_start_min"] * 60.0 if cold else 0.0
+
+    off = []                                               # üretimin durduğu aralıklar
+    br0 = rng.uniform(*s["break_start_h"]) * 3600.0
+    br0 = max(br0, prod_start + 1800.0)
+    off.append((br0, br0 + s["break_min"] * 60.0))
+    if rng.random() < s["idle_prob"]:
+        for _ in range(20):                                 # molayla çakışmayan bir yer ara
+            length = rng.uniform(*s["idle_min"]) * 60.0
+            i0 = rng.uniform(prod_start + 1800.0, duration - length - 1800.0)
+            if i0 + length + 1800.0 < off[0][0] or i0 > off[0][1] + 1800.0:
+                off.append((i0, i0 + length))
+                break
+    off.sort()
+
+    windows, t = [], prod_start
+    for a, e in off:
+        if a > t:
+            windows.append([float(t), float(a)])
+        t = max(t, e)
+    if t < duration:
+        windows.append([float(t), float(duration)])
+
+    batches = []
+    for w0, w1 in windows:
+        batches += _poisson_batches(rng, b, w0, w1)
+    return {"batches": batches, "windows": windows, "T_init": T_init}
 
 
 def special_scenarios() -> dict[str, list[dict]]:

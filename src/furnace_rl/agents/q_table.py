@@ -89,7 +89,7 @@ def zone_rewards(info: dict, env: FurnaceEnv) -> np.ndarray:
     rc = env.cfg["reward"]
     n = env.n
     t = info["reward_terms"]
-    e = (info["T_true"] - info["T_ref"]) / rc["dT_scale"]
+    e = (info["T_true"] - info["T_ref"]) / rc["dT_scale"] * np.sqrt(info.get("need", 1.0))
     energy_share = env.P_max * info["u_eff"]
     energy_share = energy_share / max(energy_share.sum(), 1e-9) * t["energy"]
     smooth = np.abs(info["u_cmd"] - env._u_before) if hasattr(env, "_u_before") else np.zeros(n)
@@ -102,7 +102,7 @@ def learning_rewards(info: dict, env: FurnaceEnv, err_clip: float) -> np.ndarray
     if not err_clip:
         return r
     rc = env.cfg["reward"]
-    e = (info["T_true"] - info["T_ref"]) / rc["dT_scale"]
+    e = (info["T_true"] - info["T_ref"]) / rc["dT_scale"] * np.sqrt(info.get("need", 1.0))
     return r + rc["w_track"] * (e ** 2 - np.clip(e, -err_clip, err_clip) ** 2) / env.n
 
 

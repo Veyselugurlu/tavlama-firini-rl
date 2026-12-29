@@ -19,7 +19,7 @@ from furnace_rl.envs.furnace_env import FurnaceEnv
 from furnace_rl.envs.scenarios import load_scenarios
 from furnace_rl.metrics import episode_metrics
 
-TRAJ_KEYS = ("t", "T_true", "T_meas", "T_ref", "u_cmd", "u_eff", "energy_kwh", "reward", "zone_load")
+TRAJ_KEYS = ("t", "T_true", "T_meas", "T_ref", "u_cmd", "u_eff", "energy_kwh", "reward", "zone_load", "need", "producing")
 
 
 def run_episode(env: FurnaceEnv, policy, scenario: list[dict] | None = None, seed: int | None = None,
@@ -66,13 +66,20 @@ def load_run_policy(run_dir: str | Path, env: FurnaceEnv):
         z = np.load(best)
         cfg_env = FurnaceEnv(saved["env"])
         return QTablePolicy(z["q"], StateCoder(saved["q_table"], cfg_env), z["levels"], int(z["k"]), cfg_env.cfg["du_max"])
+    if "td3" in saved:
+        from furnace_rl.agents.td3 import load_td3_policy
+        return load_td3_policy(run_dir)
     raise ValueError(f"bilinmeyen eğitim klasörü: {run_dir}")
 
 
-def make_policy(kind: str, env: FurnaceEnv, pid_config: str | None = None, model: str | None = None):
+def make_policy(kind: str, env: FurnaceEnv, pid_config: str | None = None, model: str | None = None,
+                margin_min: float = 10.0):
     if kind == "pid":
         from furnace_rl.baselines.pid import PIDPolicy
         return PIDPolicy.from_yaml(env, pid_config) if pid_config else PIDPolicy(env)
+    if kind == "pid_setback":
+        from furnace_rl.baselines.pid import PIDSetbackPolicy
+        return PIDSetbackPolicy.from_yaml(env, pid_config or "configs/pid.yaml", margin_min)
     if kind == "rl":
         return load_run_policy(model, env)
     raise ValueError(f"bilinmeyen politika: {kind}")
@@ -88,7 +95,7 @@ def save_trajs(trajs: list[dict], names: list[str], out_dir: Path) -> None:
 
 def load_traj(path: str | Path) -> dict:
     z = np.load(path)
-    traj = {k: z[k] for k in TRAJ_KEYS}
+    traj = {k: z[k] for k in TRAJ_KEYS if k in z.files}
     traj["arrivals"] = list(z["arrivals"])
     traj["terminated"] = bool(z["terminated"])
     return traj
@@ -96,10 +103,11 @@ def load_traj(path: str | Path) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--policy", choices=["pid", "rl"], required=True)
+    ap.add_argument("--policy", choices=["pid", "pid_setback", "rl"], required=True)
     ap.add_argument("--pid-config", default="configs/pid.yaml")
     ap.add_argument("--model", help="eğitim klasörü, ör. results/models/q_table_seed0")
     ap.add_argument("--env-config")
+    ap.add_argument("--margin", type=float, default=10.0, help="pid_setback: yeniden ısıtma payı (dk)")
     ap.add_argument("--noise-std", type=float, help="sensör gürültüsünü üzerine yaz (E6)")
     ap.add_argument("--scenarios", default="configs/test_scenarios.json")
     ap.add_argument("--out", required=True)
@@ -107,7 +115,7 @@ def main():
 
     overrides = {} if args.noise_std is None else {"noise_std": args.noise_std}
     env = FurnaceEnv(load_env_config(args.env_config, **overrides))
-    policy = make_policy(args.policy, env, args.pid_config, args.model)
+    policy = make_policy(args.policy, env, args.pid_config, args.model, args.margin)
     scenarios = load_scenarios(args.scenarios)
     df, trajs = evaluate(policy, env, scenarios)
 

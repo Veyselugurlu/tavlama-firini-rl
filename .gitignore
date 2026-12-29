@@ -29,3 +29,14 @@ results/models/q_*_seed*/*
 
 # Ders slaytı (hocanın materyali) depoya girmez
 Reinforcement Learning - Google Slaytlar.pdf
+
+# Final: kişisel not klasörü depoya girmez
+final yapılcaklar not/
+# Final: Q-tablosu ve TD3 modelleri (en iyi model, ayar, doğrulama kaydı)
+!results/models/q_final_seed0/
+!results/models/q_final_seed1/
+!results/models/q_final_seed2/
+!results/models/td3_seed*/
+!results/models/td3r2_seed*/
+!results/models/td3r3_seed*/
+results/models/td3*_seed*/last_model.zip

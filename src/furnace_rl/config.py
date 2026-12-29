@@ -45,12 +45,26 @@ DEFAULT_ENV_CONFIG: dict = {
         "first_arrival_min": [5.0, 20.0],
         "preview_min": 10.0,              # varıştan bu kadar önce duyurulur
     },
+    # Final: gerçekçi vardiya düzeni (docs/05_final_gercekci_calisma.md). Kapalıyken vize ortamı aynen çalışır.
+    "schedule": {
+        "enabled": False,
+        "break_min": 60.0,                # yemek molası: 7,5 saati aşan işte 1 saat (İş Kanunu md. 68)
+        "break_start_h": [3.5, 4.5],      # vardiyanın ortalarında başlar
+        "idle_prob": 0.5,                 # vardiyada bir kez "iş yok" boşluğu olasılığı
+        "idle_min": [30.0, 120.0],        # boşluk süresi [dk]
+        "cold_start_prob": 0.15,          # hafta sonu duruşu sonrası soğuk fırınla başlama olasılığı
+        "cold_T": [60.0, 250.0],          # soğuk başlangıç sıcaklığı [°C]
+        "cold_prod_start_min": 150.0,     # soğuk başlangıçta üretim bu dakikada başlar
+        "horizon_min": 120.0,             # gözlemdeki "kalan süre" bilgisinin ölçeği [dk]
+    },
     "reward": {
         "w_track": 1.0,
         "w_energy": 0.2,
         "w_smooth": 0.05,
         "dT_scale": 20.0,           # 10 °C hata → adım başı 0.25 maliyet
         "safety_penalty": 2.0,      # T_max üstünde geçen her adım için
+        "w_over": 0.0,              # hedefin üstündeki hataya ek ağırlık (0: simetrik, vize)
+        "ready_lead_min": 0.0,      # üretim başlamadan bu kadar dakika önce de hedefte olma cezası (0: yok)
     },
     "obs": {
         "T_err_scale": 25.0,      # (T_meas − T_ref) / ölçek; ±250 °C'de kırpılır

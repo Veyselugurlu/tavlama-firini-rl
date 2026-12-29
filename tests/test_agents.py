@@ -13,14 +13,11 @@ CFG = load_yaml(ROOT / "configs/q_table.yaml")
 BATCH = [{"t_arrival": 120.0, "mass": 1000.0, "speed": 0.2}]
 
 
-def test_no_neural_network_code():
-    """Ödev şartı: derin RL yok. Kodda ve bağımlılıklarda sinir ağı kütüphanesi olmamalı."""
+def test_q_table_has_no_neural_network_code():
+    """Vize şartı: Q-tablosu ajanı sinir ağı içermez. (Finalde derin RL serbest; TD3 ayrı modülde.)"""
     banned = re.compile(r"^\s*(import|from)\s+(torch|tensorflow|keras|jax|flax|stable_baselines3|sb3_contrib)\b", re.M)
-    for path in [*ROOT.glob("src/**/*.py"), *ROOT.glob("scripts/*.py")]:
+    for path in [ROOT / "src/furnace_rl/agents/q_table.py", ROOT / "src/furnace_rl/baselines/pid.py"]:
         assert not banned.search(path.read_text(encoding="utf-8")), path
-    req = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
-    for name in ("torch", "tensorflow", "keras", "stable-baselines3"):
-        assert name not in req
 
 
 def test_grid_is_10_by_10_and_state_index_in_range():

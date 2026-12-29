@@ -1,22 +1,24 @@
-# Çok Bölgeli Tavlama Fırınında Q-Learning ile Sıcaklık Kontrolü
+# Çok Bölgeli Tavlama Fırınında Pekiştirmeli Öğrenme ile Sıcaklık ve Enerji Kontrolü
 
-Bu proje, pekiştirmeli öğrenme dersi kapsamında yaptığım bir tablolu Q-Learning uygulamasıdır. Üç bölgeli bir tavlama
-fırınına bant üzerinde soğuk metal partileri giriyor ve her parti girdiğinde bulunduğu bölgenin sıcaklığı düşüyor.
-Fırını yöneten ajan, ısıtıcıların gücünü sabit bir kuralla değil, deneme yanılmayla ve aldığı cezalardan öğrenerek
-ayarlıyor. Eğitilen ajanı, sanayide yaygın kullanılan klasik **PID** kontrolcüyle karşılaştırdım. Dersin şartı gereği
-derin pekiştirmeli öğrenme kullanmadım; projede sinir ağı yok.
+Bu proje, pekiştirmeli öğrenme dersi kapsamında iki aşamada yaptığım bir çalışmadır. Üç bölgeli bir tavlama fırınına
+bant üzerinde soğuk metal partileri giriyor ve her parti girdiğinde bulunduğu bölgenin sıcaklığı düşüyor. Fırını
+yöneten ajan, ısıtıcıların gücünü sabit bir kuralla değil, deneme yanılmayla ve aldığı cezalardan öğrenerek ayarlıyor.
+
+- **Vize:** Dersin o aşamadaki şartı gereği sinir ağı kullanmadan **tablolu Q-Learning** uyguladım ve sanayide yaygın
+  kullanılan klasik **PID** kontrolcüyle karşılaştırdım. Ajan fırını yönetmeyi öğrendi ama PID'i geçemedi.
+- **Final:** Simülasyonu gerçek bir fabrika gününe yaklaştırdım (vardiya, yemek molası, iş olmayan boşluklar, soğuk
+  başlangıç) ve **derin pekiştirmeli öğrenme (TD3)** kullandım. Dört yöntemi aynı vardiyalarda karşılaştırdım ve ödül
+  fonksiyonunu üç turda yeniden tasarladım. [Final bölümüne git](#final-gerçekçi-vardiya-ve-derin-rl-td3)
 
 **Kısaca, konuyu hiç bilmeyenler için:** Bir fabrikada metal parçaları uzun bir fırının içinden geçiyor ve fırının her
 bölümünün belirli bir sıcaklıkta kalması gerekiyor. İçeri soğuk metal girince fırın soğuyor. Bilgisayarda bu fırının
 bir benzetimini yaptım ve ısıtıcıları ne kadar açacağına karar veren bir program (ajan) yazdım. Programa doğru cevap
 öğretilmiyor: binlerce kez deniyor, sıcaklık hedeften uzaklaştığında ceza alıyor ve hangi durumda ne yapacağını kendisi
-öğreniyor. Sonuç: program fırını yönetmeyi öğrendi, ama klasik yöntemi geçemedi; nedenini aşağıda gösteriyorum.
-
-
+öğreniyor.
 
 ![Fırın animasyonu](results/figures/firin_animasyon.gif)
 
-Aynı senaryoda üstte PID, altta benim eğittiğim Q-tablosu fırını yönetiyor. Koyu bloklar metal partileri; bir bölüm
+Aynı senaryoda üstte PID, altta vizede eğittiğim Q-tablosu fırını yönetiyor. Koyu bloklar metal partileri; bir bölüm
 maviye döndüğünde soğumuş, kırmızıya döndüğünde fazla ısınmış demek. Turuncu çubuk ısıtıcının ne kadar açık olduğunu
 gösteriyor.
 
@@ -24,13 +26,23 @@ gösteriyor.
 
 ```bash
 pip install -r requirements.txt && pip install -e .
-python -m pytest -q                                     # 18 test
-python scripts/compare_e3.py --runs results/models/q_son_seed0 results/models/q_son_seed1 results/models/q_son_seed2 --tag e3
+python -m pytest -q                                     # 24 test
 ```
 
-Son komut, depodaki eğitilmiş tablolarla PID karşılaştırmasını yaklaşık 1 dakikada yeniden üretir. Tek bir eğitim
-yaklaşık 45 dakika sürer (`python -m furnace_rl.agents.q_table --seed 0 --config configs/q_table_son.yaml --env-config configs/env_w_energy_1.0.yaml`);
-tüm eğitim ve grafikler için `scripts/run_experiments.sh` ve `scripts/run_evaluations.sh`.
+**Vize sonuçları:** `python scripts/compare_e3.py --runs results/models/q_son_seed0 results/models/q_son_seed1 results/models/q_son_seed2 --tag e3`
+komutu, depodaki eğitilmiş tablolarla PID karşılaştırmasını yaklaşık 1 dakikada yeniden üretir.
+
+**Final sonuçları:** Depodaki eğitilmiş modellerle test değerlendirmesi ve grafikler:
+
+```bash
+E="--env-config configs/env_final.yaml --scenarios configs/final_test_scenarios.json"
+python -m furnace_rl.evaluate --policy pid --pid-config configs/pid_final.yaml $E --out results/eval/final_pid
+python -m furnace_rl.evaluate --policy rl --model results/models/td3r2_seed1 $E --out results/eval/final_td3r2_s1
+python scripts/make_final_figures.py
+```
+
+TD3'ü yeniden eğitmek için `scripts/run_final_td3.sh` (1. tur), `run_final_td3_r2.sh` ve `run_final_td3_r3.sh`
+kullanılır; bir tur (3 seed paralel) dizüstü bilgisayar işlemcisinde yaklaşık 5,5 saat sürüyor.
 
 ## Problem Tanımı
 
@@ -52,7 +64,7 @@ Ajanın hedefi:
 
 - Her bölgenin sıcaklığını hedefte tutmak
 - Enerji tüketimini artırmamak
-- 950 °C güvenlik sınırını hiç aşmamak
+- 950 °C güvenlik sınırını aşmamak
 
 Zorluk fırının yavaşlığı: ısıtıcıya komut verildiğinde 30 saniye hiçbir şey olmuyor (ölü zaman), ısıtıcı yeni gücüne
 birkaç dakikada ulaşıyor, sensör de geç ve gürültülü ölçüyor. Duşta musluğu çevirince suyun hemen ısınmaması gibi; fırın
@@ -61,6 +73,8 @@ bunun çok daha yavaşı. Öte yandan gelecek partinin bilgisi 10 dakika öncede
 Gerçek fırında binlerce deneme yapılamayacağı için fırını bilgisayarda `gymnasium.Env` olarak simüle ettim
 (`src/furnace_rl/envs/furnace_env.py`). Parametreleri gerçek bir fırından almadım; problem ne çok kolay ne imkânsız
 olsun diye kalibre ettim.
+
+# Vize: Tablolu Q-Learning
 
 ## Aksiyonlar
 
@@ -131,7 +145,7 @@ r_t = -\left( w_1 \frac{1}{N}\sum_{i} e_{i,t}^2 + w_2 \frac{E_t}{E_{\max}} + w_3
 | Terim | Ağırlık | Anlamı |
 |---|---|---|
 | Sıcaklık sapması, e = (T − hedef) / 20 °C, karesi | w₁ = 1 | 10 °C sapma 0,25, 40 °C sapma 4 ceza: büyük düşüşler sert cezalanıyor |
-| Enerji | w₂ = 0,2 | Harcanan enerji / tam güçteki enerji |
+| Enerji | w₂ = 1 (başta 0,2) | Harcanan enerji / tam güçteki enerji |
 | Güç değişimi | w₃ = 0,05 | Isıtıcının sürekli açılıp kapanmasını önlemek |
 | 950 °C üstü | c = 2 | Aşımın sürdüğü her adım için |
 
@@ -177,7 +191,7 @@ günceller; her 50 bölümde bir 5 doğrulama senaryosunda denenir ve en iyi tab
 **PID**, fabrikalarda en çok kullanılan otomatik kontrol yöntemidir. Hiçbir şey öğrenmez; sıcaklık hedeften ne kadar
 uzaksa o kadar güç veren sabit bir kuraldır. Ayarlarını 90 kombinasyonu deneyerek seçtim (`src/furnace_rl/baselines/pid.py`).
 
-## Sonuçlar
+## Vize Sonuçları
 
 ### Öğrenme eğrisi
 
@@ -210,16 +224,21 @@ sınırını hiç aşmıyor.
 
 Tablolu Q-Learning'in güzel yanı, öğrenilenin doğrudan okunabilmesi. Şekil, 1. bölgenin tablosunda her durumda seçilen
 gücü gösteriyor. Ağır yük altında ve hedefin çok altındayken tam güç veriyor; mantıklı. Ama yüksüz ve hedefteyken gücü
-**0**'a çekiyor, biraz soğuyunca **0,4**'e çıkıyor. Sıcaklığı sabit tutan güç yaklaşık 0,35, yani iki seviyenin
-arasında; ajan ikisi arasında gidip geliyor ve sıcaklık salınıyor. PID ise 0,35'i tam verebiliyor.
+**0**'a çekiyor, biraz soğuyunca **0,4**'e çıkıyor; 0,2 seviyesi varken onu seçmiyor ve sıcaklık salınıyor. Sebebi,
+ajanın ısıtıcının o anki gücünü görmemesi: "hedefte ve yüksüz" durumu hem fırın sakinken hem de parti yeni çıkıp
+ısıtıcı hâlâ güçlü çalışırken görülüyor. Tablo ikisini ayırt edemediği için ikisine de 0 cevabını öğrenmiş. 2. ve 3.
+bölgede ise sıcaklığı sabit tutan güç (yaklaşık 0,32 ve 0,39) gerçekten iki seviyenin arasında kalıyor; PID bu ara
+değerleri tam verebiliyor.
 
 Özetle PID'i geçememesinin üç sebebi var:
 
-1. **Kaba ızgara:** Doğru güç iki seviyenin arasında kalıyor.
-2. **Isıtıcının gerçek gücü tabloda yok:** Ajan ısıtıcının zaten tam güçte olduğunu bilmiyor; parti çıkınca sıcaklık
+1. **Kaba ızgara:** 2. ve 3. bölgede doğru güç iki seviyenin arasında kalıyor.
+2. **Isıtıcının gerçek gücü tabloda yok:** Ajan ısıtıcının zaten güçlü çalıştığını bilmiyor; parti çıkınca sıcaklık
    hedefin üstüne çıkıyor.
 3. **Önizleme kullanılamadı:** "Parti yaklaşıyor" durumu tabloda çok seyrek görülüyor; ajan partiyi önceden görüp
    fırını hazırlamayı öğrenemedi.
+
+İlk iki sebep, finalde derin RL'ye geçmemin ana gerekçesi oldu.
 
 ### Diğer deneyler
 
@@ -230,14 +249,154 @@ arasında; ajan ikisi arasında gidip geliyor ve sıcaklık salınıyor. PID ise
 | Yavaş bant | Q-tablosu kötü: hedefte uzun süre durmak gerekince salınım baskın |
 | Gelecek parti bilgisi olmadan eğitim | Sonuç değişmedi (24,0'a karşı 24,1 °C) |
 
+# Final: Gerçekçi Vardiya ve Derin RL (TD3)
+
+Vizede fırın, partilerin sürekli geldiği 2 saatlik bir çalışmayla benzetiliyordu. Gerçek fabrikada ise fırın günü
+vardiyalarla, molalarla ve iş olmayan zamanlarla geçiyor; bu sırada harcanan enerji de önemli. Finalde iki şeyi
+değiştirdim: simülasyonu gerçek bir fabrika gününe yaklaştırdım ve vizede bulduğum sorunları çözmek için derin RL
+kullandım. Ayrıntılı araştırma notları: [docs/05_final_gercekci_calisma.md](docs/05_final_gercekci_calisma.md).
+
+## Gerçek fırınlar nasıl çalışıyor?
+
+Sayıları uydurmamak için kaynaklara baktım:
+
+| Bulgu | Kaynak |
+|---|---|
+| Isıl işlem tesislerinde fırınlar çoğunlukla sürekli açık; hafta içi 3, hafta sonu 2 vardiya | Chalmers Üniversitesi tezi |
+| Partiler arasındaki uzun boş bekleme, gözden kaçan önemli bir verimsizlik | ABD Enerji Bakanlığı proses ısıtma kılavuzu |
+| Boştaki fırının ısıtıcısını kapatıp üretimden önce doğru anda tam güçle ısıtmak, boşta enerjiyi en aza indiriyor | Benedikt vd., arXiv:1910.07501 |
+| 7,5 saati aşan çalışmada 1 saat ara dinlenmesi | 4857 sayılı İş Kanunu, madde 68 |
+
+## Simülatöre eklenenler
+
+| Gerçek hayat | Simülatörde |
+|---|---|
+| Vardiya | Bir bölüm = 8 saatlik vardiya (30 saniyelik 960 adım) |
+| Yemek molası | 3,5–4,5. saatlerde başlayan 1 saatlik mola: yeni parti gelmez |
+| İş yok | Vardiyaların yarısında 30–120 dakikalık boşluk |
+| Hafta sonu sonrası | Vardiyaların %15'i soğuk fırınla (60–250 °C) başlar, üretim 2,5 saat sonra başlar |
+| Üretim planı önceden bilinir | Ajan "üretime kaç dakika kaldı" ve "üretimin bitmesine kaç dakika kaldı" bilgisini görür |
+
+Fırın boştayken soğuyabilir; önemli olan üretim yeniden başladığında hedefte olması. Bu yüzden sıcaklık cezası yalnızca
+**gerekli** bölgelerde işliyor: üretim sürüyorsa bütün bölgeler, sürmüyorsa yalnızca içinde ya da önünde hâlâ parti
+olan bölgeler. Enerji her zaman cezalanıyor.
+
+## Neden TD3?
+
+TD3 (Twin Delayed DDPG), sürekli aksiyonlar için geliştirilmiş bir derin RL yöntemi. İki sinir ağı var: **aktör** hangi
+gücün verileceğine karar veriyor, **eleştirmen** bu kararın ne kadar iyi olduğunu tahmin ediyor. Eleştirmenin fazla
+iyimser tahminler yapmasını önlemek için iki eleştirmen kullanıp küçüğünü alıyor ("twin"), aktörü daha seyrek
+güncelliyor ("delayed").
+
+Vizedeki iki sorunu doğrudan çözüyor:
+
+- **Kaba ızgara yok:** Ajan 6 seviyeden birini değil, 0 ile 1 arasında istediği gücü veriyor.
+- **Her şeyi görüyor:** Tablo için 2 bilgiye indirmek zorunda kaldığım state'in tamamını, 32 sayıyı görüyor. Isıtıcının
+  gerçek gücü, gecikmedeki komut ve vardiya planı bunların içinde.
+
+Uygulamada Stable-Baselines3 kütüphanesini kullandım (`src/furnace_rl/agents/td3.py`). Ağlar 256'şar nöronlu iki
+katmandan oluşuyor; eğitim 600 000 adım, yani 625 vardiya sürüyor.
+
+## Karşılaştırdığım dört yöntem
+
+| | PID | PID + mola kuralı | Q-tablosu (vize) | TD3 (final) |
+|---|---|---|---|---|
+| Öğrenir mi | Hayır | Hayır | Evet | Evet |
+| Gördüğü bilgi | Sıcaklık hatası | Hata + üretim planı | Bölge başına 2 bilgi | 32 sayının tamamı |
+| Aksiyon | Sürekli | Sürekli | 6 seviye | Sürekli |
+| Ayarlanan sayı | 3 | 4 | 1 800 | yaklaşık 230 000 |
+| Kararı okunabilir mi | Evet | Evet | Tablodan okunuyor | Hayır |
+
+**Mola kuralı:** Bölge gerekli değilken ısıtıcıyı kapatıyor; üretime kalan süre "tam güçte ısınma süresi + pay"a
+inince yeniden ısıtıyor. Kaynaktaki makalenin önerdiği en iyi kontrolün basit bir kural hali. Payı doğrulama
+vardiyalarında 60 dakika olarak seçtim.
+
+## Ödülü üç turda geliştirdim
+
+Ödül vizedeki terimlerle aynı. 1. turdan sonra TD3'ün hedefi çok aştığını ve mola bitince fırını geç ısıttığını
+gördüm, bu yüzden iki terim ekledim:
+
+| Tur | Hedefi aşma cezası | Üretimden önce hazır olma cezası | Öğrenme hızı |
+|---|---|---|---|
+| 1 | Aşağıda kalmakla aynı | Yok | 3·10⁻⁴ |
+| 2 | 2 kat | Üretimden 15 dk önce başlar | 3·10⁻⁴ |
+| 3 | 3 kat | Üretimden 15 dk önce başlar | 1·10⁻⁴ (dalgalanmayı azaltmak için) |
+
+## Final Sonuçları
+
+Eğitimde hiç kullanılmayan 20 test vardiyasında, Q-tablosu ve TD3 için 3 seed'in ortalaması:
+
+| Yöntem | Sapma (RMSE) | En büyük düşüş | Hedefi aşma | Üretim başında sapma | Boşta enerji |
+|---|---|---|---|---|---|
+| PID | **18,3 °C** | 82,4 °C | **18,9 °C** | **1,3 °C** | 578 kWh |
+| PID + mola kuralı | 18,4 °C | 82,4 °C | 18,9 °C | 1,5 °C | **537 kWh** |
+| Q-tablosu | 20,8 ± 0,4 °C | 81,0 °C | 34,2 °C | 7,6 °C | 568 kWh |
+| TD3 1. tur | 20,2 ± 0,7 °C | **71,3 °C** | 64,0 °C | 18,1 °C | 543 kWh |
+| TD3 2. tur | 20,9 ± 2,5 °C | 72,2 °C | 53,3 °C | 10,4 °C | 553 kWh |
+| TD3 3. tur | 20,1 ± 1,5 °C | 72,0 °C | 66,3 °C | 14,7 °C | 568 kWh |
+
+![Final karşılaştırma](results/figures/final_karsilastirma.png)
+
+- **Partiye en iyi TD3 tepki veriyor.** En büyük düşüş her turda 71–72 °C; PID'de 82 °C. Q-tablosunun kaba ızgara
+  sorunu çözüldü.
+- **İyi bir TD3 modeli PID'i geçebiliyor.** 2. turun seed 1'i 17,4 °C sapmayla PID'in (18,3 °C) altında ve 20
+  vardiyanın 14'ünde daha iyi. Ama aynı ayarla eğitilen diğer seed'ler 22–23 °C'de kaldı; ortalamada PID önde.
+- **TD3'ün zayıf yanları:** Hedefi PID'den çok daha fazla aşıyor ve mola bitince fırını tam hazırlayamıyor. Hazırlık
+  cezası bu hatayı 18,1'den 10,4 °C'ye indirdi ama PID'in 1,3 °C'sine yaklaşamadı.
+- **En kolay enerji tasarrufu basit kuraldan geldi.** Mola kuralı sıcaklığı bozmadan boşta enerjiyi %7 azalttı.
+- **Güvenlik:** PID'ler ve 2. tur TD3 950 °C'yi hiç aşmadı. 3. turun bir seed'i soğuk başlangıçlarda sınırı aştı.
+
+### Öğrenme eğrileri
+
+![Final öğrenme eğrileri](results/figures/final_ogrenme.png)
+
+Üç tur da ilk 300 000 adımda hızla iyileşiyor, sonra 25 °C civarında yataylaşıyor. 2. ve 3. turda üretim başındaki
+sapma daha hızlı düşüyor; hazırlık cezası işe yarıyor.
+
+### Bir vardiyada ne oluyor?
+
+![Örnek vardiya](results/figures/final_vardiya.png)
+
+Soğuk başlangıç, yemek molası ve boş bekleme içeren bir test vardiyası. Gri alanlarda üretim yok. İki şey dikkat çekiyor:
+
+- **TD3 sıcaklığı hedefin biraz üstünde tutuyor.** Parti girince sıcaklık bu tampon sayesinde fazla düşmüyor: 3,4.
+  saatteki partide PID 715 °C'ye inerken TD3 750 °C civarında kalıyor. Bunu kimse öğretmedi, ajan kendisi buldu.
+  Bedeli, hedefi aşma ölçütünün büyümesi.
+- **Soğuk başlangıçta TD3 fırını aşırı ısıtıyor (900 °C).** O sırada üretim olmadığı için sıcaklık cezası yok; ajan
+  yalnızca enerji bedeli ödüyor.
+
+### Ödül turlarından öğrendiğim
+
+| | Aşma, normal vardiya | Aşma, soğuk başlangıç |
+|---|---|---|
+| TD3 1. tur | 64,2 °C | 63,3 °C |
+| TD3 2. tur | 42,9 °C | 84,5 °C |
+| TD3 3. tur | 42,8 °C | 136,7 °C |
+
+Aşma cezası normal vardiyalarda işe yaradı: aşma %33 azaldı. Soğuk başlangıçta ise tersine arttı. Sebep iki cezanın
+birbirini etkilemesi: hazırlık cezası "üretimden önce hazır ol" diyor, ajan da soğuk fırını erkenden tam güçle
+ısıtıyor. O sırada bölge gerekli olmadığı için aşmanın cezası yok. Yani bir ceza terimi yalnızca işlediği anlarda
+etkili; bunu ancak sonuçları vardiya türüne göre ayırınca görebildim.
+
+### Neden TD3 PID'i ortalamada geçemedi?
+
+1. **Ödül ile ölçüt uyuşmuyor:** Sıcaklık cezası yalnızca gerekli anlarda işliyor, aşma ölçütü bütün vardiyayı
+   kapsıyor.
+2. **Tampon stratejisi:** Hedefin üstünde beklemek düşüşleri azaltıyor ama sürekli bir sapma yaratıyor.
+3. **Seed'e bağımlılık:** Aynı ayarla eğitilen modeller arasında 6 °C'ye varan fark var.
+4. **PID için kolay bir sistem:** Fırın neredeyse doğrusal ve ölü zaman kısa; PID'in en iyi çalıştığı durum bu.
+
+Bir sonraki adım olarak güvenlik sınırını ödül yerine bir aksiyon filtresiyle zorlamayı ve PID'in çıkışına küçük
+düzeltmeler ekleyen bir RL ajanı (residual RL) denemeyi öneriyorum.
+
 ## Karşılaştığım Zorluklar
 
-- **Tabloyu ne kadar küçültmeli:** Büyük tablo öğrenilemedi, küçük tablo ince kontrol yapamıyor. 10 × 10 ortayı buldu
-  ama PID'i geçmeye yetmedi.
-- **Simülatörü ayarlamak:** İlk ayarlarda problem çok kolaydı, gücü azaltınca bu kez fırın yetersiz kaldı. Çözülebilir
-  ama zor bir ortayı bulmak birkaç deneme sürdü.
-- **Sonucun PID'in gerisinde kalması:** Bir iyileştirme turu yaptım (farklı güç seviyeleri, 30 s karar, w₂ = 1); sapma
-  24,1'den 22,4 °C'ye indi ama PID'e ulaşmadı. Sonucu olduğu gibi yazdım.
+- **Tabloyu ne kadar küçültmeli (vize):** Büyük tablo öğrenilemedi, küçük tablo ince kontrol yapamıyor.
+- **Simülatörü ayarlamak:** İlk ayarlarda problem çok kolaydı, gücü azaltınca bu kez fırın yetersiz kaldı.
+- **Soğuk başlangıçta PID'in takılması (final):** PID'in integral terimi soğuk fırında büyük bir eksi değere kilitlenip
+  ısınmayı engelliyordu; integrali denge gücüyle başlatarak çözdüm.
+- **Uzun eğitimler:** Bir TD3 turu 5,5 saat sürüyor; bilgisayar uykuya geçince eğitim duruyordu.
+- **Sonucun PID'in gerisinde kalması:** Her iki aşamada da sonucu olduğu gibi yazdım.
 
 ## Terimler (basitçe)
 
@@ -246,7 +405,8 @@ arasında; ajan ikisi arasında gidip geliyor ve sıcaklık salınıyor. PID ise
 | Ajan | Karar veren program; burada ısıtıcıları yöneten |
 | State / aksiyon / ödül | Ajanın baktığı bilgi / yaptığı seçim / aldığı puan |
 | Q-tablosu | Her durumda her seçeneğin ne kadar iyi olduğunu tutan tablo |
-| Bölüm (episode) | Baştan sona bir deneme; burada 2 saatlik fırın çalışması |
+| TD3 | Aktör ve eleştirmen sinir ağlarıyla sürekli aksiyon öğrenen derin RL yöntemi |
+| Bölüm (episode) | Baştan sona bir deneme; vizede 2 saatlik çalışma, finalde 8 saatlik vardiya |
 | PID | Fabrikalarda yaygın, öğrenmeyen klasik kontrol yöntemi |
 | Ölü zaman | Komuttan sonra hiçbir etkinin görülmediği süre (30 s) |
 | Önizleme | Gelecek partinin 10 dakika önceden bilinmesi |
@@ -256,28 +416,31 @@ arasında; ajan ikisi arasında gidip geliyor ve sıcaklık salınıyor. PID ise
 ## Proje Yapısı
 
 ```
-├── configs/                  ayarlar (Q-tablosu, PID, test senaryoları)
+├── configs/                  ayarlar (vize ve final ortamları, PID, test vardiyaları)
 ├── src/furnace_rl/
-│   ├── envs/furnace_env.py   fırın simülatörü (gymnasium.Env)
-│   ├── agents/q_table.py     Q-tablosu, state, epsilon-greedy, eğitim
-│   └── baselines/pid.py      PID
+│   ├── envs/furnace_env.py   fırın simülatörü (gymnasium.Env), vardiya düzeni
+│   ├── envs/scenarios.py     parti takvimi ve vardiya üretimi
+│   ├── agents/q_table.py     Q-tablosu (vize)
+│   ├── agents/td3.py         TD3 (final)
+│   └── baselines/pid.py      PID ve mola kurallı PID
 ├── scripts/                  deney, grafik ve animasyon betikleri
-├── tests/                    18 test (biri kodda sinir ağı olmadığını denetler)
-├── docs/                     tasarım notları
-└── results/                  eğitilmiş tablolar, sonuç tabloları, şekiller
+├── tests/                    24 test
+├── docs/                     tasarım ve araştırma notları
+└── results/                  eğitilmiş modeller, sonuç tabloları, şekiller
 ```
 
 ## Sınırlamalar
 
 - Simülatör parametreleri gerçek bir fırından değil, kalibrasyondan geliyor.
-- 6 güç seviyesi ve 10 hata kutusu, PID'in sürekli gücü kadar ince kontrol yapamıyor.
-- Her bölge kendi tablosunu bağımsız öğreniyor; 3,6 milyon adımlık eğitim gerçek fırında yaklaşık 417 gün eder.
+- TD3'ün 600 000 adımlık eğitimi gerçek fırında yaklaşık 625 vardiya eder; doğrudan gerçek fırında eğitilemez.
+- Güvenlik sınırı ödülde yumuşak bir ceza; bazı modellerde aşıldı.
 
 ## Sonuç
 
-Bu projede derste gördüğümüz tablolu Q-Learning'i gerçekçi bir endüstriyel problemin benzetimine uyguladım. Ajan fırını
-kontrol etmeyi öğrendi: aynı enerjiyle, daha az titreşimle ve güvenlik sınırını hiç aşmadan çalışıyor. Ama ortalama
-sapmada PID'i geçemedi (22,4'e karşı 19,2 °C).
+Vizede tablolu Q-Learning fırını yönetmeyi öğrendi ama PID'i geçemedi; nedenleri kaba güç seviyeleri ve tablonun
+ısıtıcının gerçek gücünü görmemesiydi. Finalde derin RL (TD3) bu iki sorunu çözdü: partiye bütün yöntemlerden iyi
+tepki veriyor ve en iyi modeli ortalama sapmada PID'i geçiyor. Ama sonuç seed'e çok bağlı ve hedefi aşma ile üretime
+hazır olmada PID hâlâ daha güvenilir.
 
-En çok şunu öğrendim: tablolu Q-Learning'de algoritma kadar state tasarımı önemli. Tablo büyürse öğrenilemiyor,
-küçülürse ince kontrol yapılamıyor; öğrenilen tabloya bakarak bunun nedenini doğrudan görebildim.
+En çok şunu öğrendim: tablolu yöntemde algoritma kadar **state tasarımı**, derin RL'de ise algoritma kadar **ödül
+tasarımı** önemli. Ödüle eklediğim her terim ajanın davranışını değiştirdi, ama her zaman beklediğim yönde değil.

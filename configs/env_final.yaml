@@ -1,0 +1,11 @@
+# Final ortamı: bir bölüm = 8 saatlik vardiya (yemek molası, "iş yok" boşlukları, soğuk başlangıç).
+# Kontrol adımı 30 s: 960 adım. Ölü zaman (30 s) ve güç değişim hızı (dakikada %60) vize ile aynı.
+dt: 30.0
+substeps: 15            # fizik adımı 2 s, vize ile aynı
+episode_steps: 960      # 8 saat
+dead_steps: 1           # 30 s ölü zaman
+du_max: 0.3             # adım başı en çok %30 = 10 s'de %10
+schedule:
+  enabled: true
+reward:
+  w_energy: 1.0         # vizenin son ayarı

@@ -24,6 +24,10 @@ class FurnaceEnv(gym.Env):
         [ (T_meas − T_ref)/s | dT/dt | T_ref/s | u_prev | bölgedeki kütle | m_next, v_next, t_arrival
           | u_eff (güç ölçeri) | ölü zamanda bekleyen d komut ]
     Son iki blok gecikmeli sistemi Markov yapar: ajan "yoldaki" ısıyı görür (docs/02 §1.1).
+
+    Final (cfg["schedule"]["enabled"]): gözlemin sonuna 2N + 2 değer eklenir:
+        [ T_meas/1000 | bölge gerekli mi (üretim ya da içinde/önünde parti) | üretime kalan süre | üretim bitimine kalan süre ]
+    Kalan süreler horizon_min ile ölçeklenir ve [0, 1]'e kırpılır. Sıcaklık izleme cezası yalnızca gerekli bölgelerde işler.
     """
 
     metadata = {"render_modes": []}
@@ -43,18 +47,26 @@ class FurnaceEnv(gym.Env):
         self.k = float(c["k_cond"])
         self.zone_length = float(c["zone_length"])
         self.fixed_scenario = scenario
+        self.sched_on = bool(c.get("schedule", {}).get("enabled", False))
 
         self.action_space = spaces.Box(-1.0, 1.0, (self.n,), dtype=np.float32)
         clip = float(c["obs"]["clip"])
         n, d = self.n, int(c["dead_steps"])
-        obs_dim = 6 * n + 3 + d * n
+        base_dim = 6 * n + 3 + d * n
+        obs_dim = base_dim + (2 * n + 2 if self.sched_on else 0)
         self.observation_space = spaces.Box(-clip, clip, (obs_dim,), dtype=np.float32)
         # Gözlem dilimleri: PID ve analiz kodu bunları kullanır.
         self.obs_slices = {
             "T_err": slice(0, n), "dT": slice(n, 2 * n), "T_ref": slice(2 * n, 3 * n),
             "u_prev": slice(3 * n, 4 * n), "load": slice(4 * n, 5 * n), "preview": slice(5 * n, 5 * n + 3),
-            "u_eff": slice(5 * n + 3, 6 * n + 3), "pending": slice(6 * n + 3, obs_dim),
+            "u_eff": slice(5 * n + 3, 6 * n + 3), "pending": slice(6 * n + 3, base_dim),
         }
+        if self.sched_on:
+            self.obs_slices.update({
+                "T_abs": slice(base_dim, base_dim + n), "need": slice(base_dim + n, base_dim + 2 * n),
+                "t_to_prod": slice(base_dim + 2 * n, base_dim + 2 * n + 1),
+                "t_to_stop": slice(base_dim + 2 * n + 1, base_dim + 2 * n + 2),
+            })
         self.E_max = float(self.P_max.sum() * self.dt / 3.6e6)
 
     # ------------------------------------------------------------------ yardımcılar
@@ -101,12 +113,24 @@ class FurnaceEnv(gym.Env):
         self.t = 0.0
         self.step_count = 0
         self.T_amb = c["T_amb"] + rng.uniform(-c["T_amb_jitter"], c["T_amb_jitter"])
+        scenario = options.get("scenario", self.fixed_scenario)
+        if scenario is None:
+            scenario = generate_schedule(rng, c)
+        if isinstance(scenario, dict):                      # final: vardiya planı
+            batches, self.windows = scenario["batches"], [tuple(w) for w in scenario["windows"]]
+            T_plan = scenario.get("T_init")
+        else:
+            batches, self.windows, T_plan = scenario, [(0.0, float("inf"))], None
+
         if "T_init" in options:
             self.T = self._per_zone(options["T_init"])
+        elif T_plan is not None:
+            self.T = self._per_zone(T_plan) + rng.uniform(-c["T_init_jitter"], c["T_init_jitter"], self.n)
         else:
             self.T = self.T_ref + rng.uniform(-c["T_init_jitter"], c["T_init_jitter"], self.n)
 
-        u_ss = self.steady_state_power()
+        # Soğuk başlangıçta ısıtıcılar o anki sıcaklığın denge gücündedir; vize ortamında hedefin denge gücü.
+        u_ss = self.steady_state_power(np.maximum(self.T, self.T_amb)) if T_plan is not None else self.steady_state_power()
         self.u_eff = u_ss.copy()
         self.u_prev = u_ss.copy()
         self.act_buf = deque([u_ss.copy() for _ in range(int(c["dead_steps"]))])
@@ -116,10 +140,7 @@ class FurnaceEnv(gym.Env):
         self.T_filt = self.T_meas.copy()
         self.dT = np.zeros(self.n)
 
-        scenario = options.get("scenario", self.fixed_scenario)
-        if scenario is None:
-            scenario = generate_schedule(rng, c)
-        self.pending = sorted((dict(b) for b in scenario), key=lambda b: b["t_arrival"])
+        self.pending = sorted((dict(b) for b in batches), key=lambda b: b["t_arrival"])
         self.arrivals: list[float] = []
         # Fırındaki partiler: konum [m], sıcaklık [°C], kütle [kg], hız [m/s]
         self.b_x = np.zeros(0)
@@ -201,7 +222,12 @@ class FurnaceEnv(gym.Env):
     def _reward(self, u_cmd: np.ndarray, energy_kwh: float):
         r = self.cfg["reward"]
         e = (self.T - self.T_ref) / r["dT_scale"]
-        track = float(np.mean(e ** 2))
+        mask = self.need()
+        lead = r.get("ready_lead_min", 0.0) * 60.0
+        if lead > 0 and self.time_to_prod() <= lead:
+            mask = np.ones(self.n)                          # üretimden hemen önce fırın hazır olmalı
+        weight = 1.0 + r.get("w_over", 0.0) * (e > 0)     # hedefi aşmak, altında kalmaktan pahalı
+        track = float(np.mean(mask * weight * e ** 2))
         energy = energy_kwh / self.E_max
         smooth = float(np.mean(np.abs(u_cmd - self.u_prev)))
         unsafe = bool(np.any(self.T > self.cfg["T_max"]))
@@ -209,6 +235,33 @@ class FurnaceEnv(gym.Env):
         reward = -(r["w_track"] * track + r["w_energy"] * energy + r["w_smooth"] * smooth) - safety
         terms = {"track": track, "energy": energy, "smooth": smooth, "safety": safety}
         return float(reward), terms
+
+    def producing(self, t: float | None = None) -> bool:
+        t = self.t if t is None else t
+        return any(a <= t < e for a, e in self.windows)
+
+    def need(self) -> np.ndarray:
+        """Bölge sıcaklığı hedefte olmalı mı: üretim sürüyorsa hepsi; değilse içinde ya da önünde parti olan bölgeler."""
+        if not self.sched_on or self.producing():
+            return np.ones(self.n)
+        if not self.b_x.size:
+            return np.zeros(self.n)
+        ends = (np.arange(self.n) + 1) * self.zone_length
+        return (self.b_x.min() < ends).astype(float)
+
+    def time_to_prod(self) -> float:
+        """Üretim sürüyorsa 0, değilse bir sonraki üretim başlangıcına kalan süre [s] (yoksa sonsuz)."""
+        if self.producing():
+            return 0.0
+        starts = [a for a, _ in self.windows if a > self.t]
+        return min(starts) - self.t if starts else float("inf")
+
+    def time_to_stop(self) -> float:
+        """Üretim sürüyorsa bitimine kalan süre [s], değilse 0."""
+        for a, e in self.windows:
+            if a <= self.t < e:
+                return e - self.t
+        return 0.0
 
     def zone_load(self) -> np.ndarray:
         load = np.zeros(self.n)
@@ -244,6 +297,10 @@ class FurnaceEnv(gym.Env):
             self.u_eff,
             *self.act_buf,
         ])
+        if self.sched_on:
+            h = self.cfg["schedule"]["horizon_min"] * 60.0
+            obs = np.concatenate([obs, self.T_meas / 1000.0, self.need(),
+                                  [min(self.time_to_prod() / h, 1.0), min(self.time_to_stop() / h, 1.0)]])
         return np.clip(obs, -o["clip"], o["clip"]).astype(np.float32)
 
     def _info(self, energy_kwh: float, terms: dict | None, u_cmd: np.ndarray) -> dict:
@@ -257,5 +314,7 @@ class FurnaceEnv(gym.Env):
             "energy_kwh": energy_kwh,
             "reward_terms": terms,
             "zone_load": self.zone_load(),
+            "need": self.need(),
+            "producing": float(self.producing()),
             "arrivals": list(self.arrivals),
         }
